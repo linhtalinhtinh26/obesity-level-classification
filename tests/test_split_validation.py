@@ -180,6 +180,93 @@ class SplitValidationTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Source checksum"):
                 load_saved_positions(source, positions, output / "issue_6_metadata.csv", "80_20")
 
+    def _write_saved_positions(self, directory, values, source_rows=4):
+        """Tạo CSV/metadata tạm có checksum khớp, không đụng dữ liệu thật."""
+        source = Path(directory) / "source.csv"
+        positions = Path(directory) / "positions.csv"
+        metadata = Path(directory) / "metadata.csv"
+        source.write_text("fixture source\n", encoding="utf-8")
+        count = len(values)
+        pd.DataFrame({
+            "subset": ["train"] * 2 + ["validation"] * (count - 2),
+            "order_in_subset": [0, 1] + list(range(count - 2)),
+            "row_position": values,
+        }).to_csv(positions, index=False)
+        pd.DataFrame([{
+            "split": "80_20", "source_rows": source_rows,
+            "source_sha256": file_sha256(source),
+            "positions_sha256": file_sha256(positions),
+        }]).to_csv(metadata, index=False)
+        return source, positions, metadata, "80_20"
+
+    def test_saved_integer_positions_preserve_subset_order(self):
+        """Đọc đúng vị trí nguyên và khôi phục order_in_subset dù CSV bị đảo hàng."""
+        with tempfile.TemporaryDirectory() as directory:
+            paths = self._write_saved_positions(directory, ["3", "1", "2", "0"])
+            table = pd.read_csv(paths[1]).iloc[::-1]
+            table.to_csv(paths[1], index=False)
+            metadata = pd.read_csv(paths[2])
+            metadata["positions_sha256"] = file_sha256(paths[1])
+            metadata.to_csv(paths[2], index=False)
+            train, valid = load_saved_positions(*paths)
+            np.testing.assert_array_equal(train, [3, 1])
+            np.testing.assert_array_equal(valid, [2, 0])
+
+    def test_saved_fractional_positions_are_rejected(self):
+        """Không cắt 1.5 thành 1; chuỗi float/ký pháp khoa học cũng không phải vị trí CSV."""
+        for value in ("1.5", "1.0000000000000001", "1.0", "1e0"):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as directory:
+                paths = self._write_saved_positions(directory, ["0", value, "2", "3"])
+                with self.assertRaisesRegex(ValueError, "row_position"):
+                    load_saved_positions(*paths)
+
+    def test_saved_nonnumeric_positions_are_rejected(self):
+        """Từ chối chữ thay vì để lỗi checksum che mất bước kiểm tra định dạng."""
+        with tempfile.TemporaryDirectory() as directory:
+            paths = self._write_saved_positions(directory, ["0", "abc", "2", "3"])
+            with self.assertRaisesRegex(ValueError, "row_position"):
+                load_saved_positions(*paths)
+
+    def test_saved_missing_and_nonfinite_positions_are_rejected(self):
+        """Từ chối ô trống, NaN và Infinity dù metadata chứa đúng checksum CSV."""
+        for value in ("", "NaN", "nan", "Infinity", "inf", "-inf", None):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as directory:
+                paths = self._write_saved_positions(directory, ["0", value, "2", "3"])
+                with self.assertRaisesRegex(ValueError, "row_position"):
+                    load_saved_positions(*paths)
+
+    def test_saved_negative_positions_are_rejected(self):
+        """Không cho phép vị trí âm dùng quy tắc index ngược của iloc."""
+        with tempfile.TemporaryDirectory() as directory:
+            paths = self._write_saved_positions(directory, ["0", "-1", "2", "3"])
+            with self.assertRaisesRegex(ValueError, "row_position"):
+                load_saved_positions(*paths)
+
+    def test_saved_out_of_range_positions_are_rejected(self):
+        """Với bốn dòng nguồn, vị trí 4 đã vượt phạm vi 0..3."""
+        with tempfile.TemporaryDirectory() as directory:
+            paths = self._write_saved_positions(directory, ["0", "4", "2", "3"])
+            with self.assertRaisesRegex(ValueError, "row_position.*range"):
+                load_saved_positions(*paths)
+
+    def test_saved_integer_overflow_is_rejected(self):
+        """Chặn số quá lớn trước NumPy; metadata lớn giả lập không được che tràn kiểu."""
+        for value in (str(int(np.iinfo(np.intp).max) + 1), "9" * 5000):
+            with self.subTest(digits=len(value)), tempfile.TemporaryDirectory() as directory:
+                paths = self._write_saved_positions(
+                    directory, ["0", value, "2", "3"], source_rows=2 ** 100,
+                )
+                with self.assertRaisesRegex(ValueError, "row_position.*integer dtype limit"):
+                    load_saved_positions(*paths)
+
+    def test_saved_duplicate_or_incomplete_partition_is_rejected(self):
+        """Vẫn từ chối lặp vị trí hoặc thiếu dòng khi mọi phần tử đều nguyên hợp lệ."""
+        for values in (["0", "1", "1", "3"], ["0", "1", "2"]):
+            with self.subTest(values=values), tempfile.TemporaryDirectory() as directory:
+                paths = self._write_saved_positions(directory, values)
+                with self.assertRaisesRegex(ValueError, "partition"):
+                    load_saved_positions(*paths)
+
     def test_wrong_source_count_is_reported(self):
         """Không tuyên bố fixture nhỏ có 20.758 dòng; kiểm tra số dòng phải FAIL."""
         with tempfile.TemporaryDirectory() as directory:

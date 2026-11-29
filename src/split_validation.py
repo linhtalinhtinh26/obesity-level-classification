@@ -186,7 +186,25 @@ def load_saved_positions(source_path, positions_path, metadata_path, split):
         raise ValueError("Source checksum does not match saved split")
     if file_sha256(positions_path) != row["positions_sha256"]:
         raise ValueError("Positions checksum does not match metadata")
-    table = pd.read_csv(positions_path)
+    # Giữ nguyên chuỗi để pandas không đổi 1.5, NaN hoặc số lớn trước xác thực.
+    table = pd.read_csv(positions_path, dtype={"row_position": str}, keep_default_na=False)
+    source_rows = int(row["source_rows"])
+    integer_max = str(np.iinfo(np.intp).max)
+    positions = []
+    for value in table["row_position"]:
+        if not value or not value.isascii() or not value.isdecimal():
+            raise ValueError("row_position must contain nonnegative integer digits only")
+        # So độ dài/chuỗi trước int để chặn tràn kiểu và cả chuỗi số cực dài.
+        digits = value.lstrip("0") or "0"
+        if len(digits) > len(integer_max) or (
+            len(digits) == len(integer_max) and digits > integer_max
+        ):
+            raise ValueError("row_position exceeds the integer dtype limit")
+        position = int(digits)
+        if position >= source_rows:
+            raise ValueError("row_position is outside the source row range")
+        positions.append(position)
+    table["row_position"] = np.asarray(positions, dtype=np.intp)
     if set(table["subset"]) != {"train", "validation"}:
         raise ValueError("Invalid subset names")
     arrays = []
