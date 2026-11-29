@@ -141,6 +141,29 @@ class ReductionTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "variance"):
                 reduce_split(self.train * 0 + 1, self.valid, method, 3)
 
+    def test_timing_is_finite_nonnegative_and_separate(self):
+        """Đo thật cho hai phương pháp; tổng là fit cộng transform của hai tập."""
+        for method in ("pca", "svd"):
+            reducer, _, _, variance = reduce_split(self.train, self.valid, method, 3)
+            timing = reducer.reduction_timing_
+            self.assertEqual(set(timing), {"fit_seconds", "transform_train_seconds",
+                                          "transform_validation_seconds", "reduction_total_seconds"})
+            self.assertTrue(all(np.isfinite(value) and value >= 0 for value in timing.values()))
+            self.assertAlmostEqual(timing["reduction_total_seconds"], timing["fit_seconds"]
+                                   + timing["transform_train_seconds"] + timing["transform_validation_seconds"])
+            self.assertEqual(list(variance), ["component", "explained_variance_ratio",
+                                              "cumulative_explained_variance_ratio"])
+
+    def test_timing_boundaries_use_perf_counter(self):
+        """Đồng hồ giả chỉ dùng trong test để xác minh ba khoảng đo độc lập đúng thứ tự."""
+        with patch("src.dimensionality_reduction.perf_counter", side_effect=[0, 1, 2, 4, 5, 8]) as clock:
+            reducer, _, _, _ = reduce_split(self.train, self.valid, "pca", 3)
+        self.assertEqual(clock.call_count, 6)
+        self.assertEqual(reducer.reduction_timing_, {
+            "fit_seconds": 1, "transform_train_seconds": 2,
+            "transform_validation_seconds": 3, "reduction_total_seconds": 6,
+        })
+
     def _write_fixture(self, root):
         """Tạo nguồn/split/metadata tạm theo API Issue #6, hoàn toàn độc lập Kaggle."""
         rows = []
@@ -174,6 +197,23 @@ class ReductionTest(unittest.TestCase):
                 result = run_experiments(source, root)
             self.assertEqual(preprocessing.call_count, 3)
             self.assertEqual(len(result["summary"]), 6)
+            summary = result["summary"]
+            self.assertEqual(set(zip(summary["split"], summary["method"])),
+                             {(split, method) for split in SPLITS for method in ("pca", "svd")})
+            self.assertEqual(list(summary), [
+                "split", "method", "seed", "train_rows", "validation_rows", "raw_features",
+                "preprocessed_features", "requested_components", "component_limit", "n_components",
+                "dimension_fraction", "explained_variance_ratio_sum", "first_six_variance_ratio_sum",
+                "solver", "source_sha256", "positions_sha256", "preprocessing_sha256", "python",
+                "numpy", "pandas", "scikit_learn", "fit_seconds", "transform_train_seconds",
+                "transform_validation_seconds", "reduction_total_seconds", "timing_repeats", "timing_clock",
+            ])
+            timing_columns = ["fit_seconds", "transform_train_seconds", "transform_validation_seconds",
+                              "reduction_total_seconds"]
+            self.assertTrue(np.isfinite(summary[timing_columns].to_numpy()).all())
+            self.assertTrue((summary[timing_columns] >= 0).all().all())
+            self.assertTrue((summary["timing_repeats"] == 1).all())
+            self.assertTrue((summary["timing_clock"] == "perf_counter").all())
             for split, fraction in SPLITS.items():
                 train_pos, valid_pos = make_split(X, y, fraction)
                 _, train, valid = transform_split(X.iloc[train_pos], X.iloc[valid_pos])
@@ -187,6 +227,9 @@ class ReductionTest(unittest.TestCase):
             self.assertEqual(len(images), 10)
             self.assertTrue(all(path.read_bytes().startswith(b"\x89PNG") for path in images))
             self.assertEqual(len(list((root / "tables").glob("*.csv"))), 2)
+            exported = pd.read_csv(root / "tables" / "reduction_summary.csv")
+            self.assertEqual(list(exported), list(summary))
+            np.testing.assert_allclose(exported[timing_columns], summary[timing_columns], atol=1e-15)
             self.assertEqual(before, {path: file_sha256(path) for path in before})
             broken = root / "issue_6_positions_80_20.csv"
             broken.write_bytes(broken.read_bytes() + b"\n")

@@ -5,6 +5,7 @@ import math
 import platform
 from numbers import Integral
 from pathlib import Path
+from time import perf_counter
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -68,6 +69,8 @@ def reduce_split(X_train, X_validation, method, n_components, random_state=SEED)
     Không nhận y, không scale thêm. DataFrame đầu ra giữ index của từng tập;
     đầu vào ndarray/sparse trả ndarray. Hai DataFrame phải có cùng thứ tự cột.
     Phương sai train bằng 0 bị từ chối vì explained variance ratio không xác định.
+    reducer.reduction_timing_ ghi giây thực đo fit/transform bằng perf_counter;
+    không tính preprocessing, kiểm tra đầu vào hoặc đóng gói DataFrame.
     """
     reducer = build_reducer(method, n_components, random_state)
     train_values = _validate_matrix(X_train, "X_train")
@@ -91,9 +94,22 @@ def reduce_split(X_train, X_validation, method, n_components, random_state=SEED)
     if not np.isfinite(total_variance) or total_variance <= 0:
         raise ValueError("Train must have positive finite total variance")
     # Dùng cùng API transform cho hai tập; validation không tham gia fit.
+    fit_start = perf_counter()
     reducer.fit(train_values)
+    fit_seconds = perf_counter() - fit_start
+    train_start = perf_counter()
     train_reduced = reducer.transform(train_values)
+    transform_train_seconds = perf_counter() - train_start
+    validation_start = perf_counter()
     valid_reduced = reducer.transform(valid_values)
+    transform_validation_seconds = perf_counter() - validation_start
+    # Giữ nguyên tuple API; timing chỉ gắn vào reducer, không lẫn vào bảng phương sai.
+    reducer.reduction_timing_ = {
+        "fit_seconds": fit_seconds,
+        "transform_train_seconds": transform_train_seconds,
+        "transform_validation_seconds": transform_validation_seconds,
+        "reduction_total_seconds": fit_seconds + transform_train_seconds + transform_validation_seconds,
+    }
     ratio = np.asarray(reducer.explained_variance_ratio_)
     cumulative = np.cumsum(ratio)
     if (not np.isfinite(train_reduced).all() or not np.isfinite(valid_reduced).all()
@@ -202,6 +218,7 @@ def run_experiments(source_path=Path("data/train.csv"), positions_dir=Path("outp
                 "preprocessing_sha256": file_sha256(Path(__file__).with_name("preprocessing.py")),
                 "python": platform.python_version(), "numpy": np.__version__,
                 "pandas": pd.__version__, "scikit_learn": sklearn.__version__,
+                **reducer.reduction_timing_, "timing_repeats": 1, "timing_clock": "perf_counter",
             })
             variances.append(variance.assign(split=split, method=method, seed=SEED))
             artifacts[(split, method)] = {

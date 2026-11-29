@@ -15,7 +15,7 @@ và các tests liên quan. Dùng đúng API `load_features_target()`,
 
 - `src/dimensionality_reduction.py`: API tạo reducer, giảm chiều train/validation,
   chạy ba split, xuất bảng/hình và CLI.
-- `tests/test_dimensionality_reduction.py`: 11 tests dùng fixture, không cần Kaggle.
+- `tests/test_dimensionality_reduction.py`: 13 tests dùng fixture, không cần Kaggle.
 - `notebooks/02_preprocessing_reduction.ipynb`: trình bày tiếng Việt và tái tạo kết quả;
   lưu không có output nhúng lớn. Chọn kernel `.venv` Python 3.11 rồi Run All.
 - `outputs/tables/reduction_summary.csv`: 6 dòng = 3 split × 2 phương pháp.
@@ -116,6 +116,7 @@ kết quả mô hình để kết luận full/PCA/SVD tốt nhất.
 `reduction_summary.csv` ghi phương pháp, split, seed, kích thước hai tập, 16 cột
 thô/30 cột preprocessing/10 thành phần, tỷ lệ chiều, EVR tổng và sáu chiều đầu,
 solver, checksum nguồn/vị trí/code preprocessing và phiên bản thư viện.
+Các cột timing bổ sung ghi riêng fit và transform, theo phương pháp đo bên dưới.
 `reduction_variance.csv` ghi từng thành phần, EVR riêng và EVR cộng dồn trên train.
 Không dùng phương sai hoặc nhãn validation để chọn số thành phần.
 
@@ -132,13 +133,13 @@ không tạo bảy cụm tách biệt hoàn toàn. Không suy diễn quan hệ n
 
 ## Kiểm thử và giới hạn
 
-11 tests mới kiểm tra số chiều, index, hữu hạn, tái lập, giới hạn, schema, dữ liệu
+13 tests giảm chiều kiểm tra số chiều, index, hữu hạn, tái lập, giới hạn, schema, dữ liệu
 hằng, sparse SVD, centering, tham số chỉ học từ train, công thức EVR và luồng
 preprocessing/split/export bằng fixture 70 dòng. Đổi validation cực trị không đổi
 components hoặc tham số PCA/SVD; đầu vào được bảo toàn. Sửa file split tạm gây
 lỗi checksum, không có fallback chia lại. Không cần Kaggle khi chạy tests.
 
-Toàn bộ tests: **51 PASS / 0 FAIL / 0 ERROR** (40 tests cũ + 11 tests mới).
+Toàn bộ tests sau bổ sung timing: **53 PASS / 0 FAIL / 0 ERROR** (40 tests nền + 13 tests giảm chiều).
 CLI dữ liệu thực đã chạy thành công cho cả ba split, tạo đúng hai bảng và 10 hình.
 Notebook được chạy bằng kernel .venv; kết quả Run All và kiểm tra file được báo
 trong bàn giao, notebook lưu không nhúng output lớn.
@@ -148,3 +149,63 @@ trên mọi môi trường. PCA/SVD là tuyến tính; ảnh 2D có thể che c�
 khác. Centring và trọng số tương đối của numeric/one-hot ảnh hưởng kết quả; không
 thay đổi pipeline đồng đội. Checksum chỉ nhận diện dữ liệu local, không xác thực
 độc lập nguồn Kaggle. PR #10/#11 chưa merge không thuộc phạm vi nhiệm vụ này.
+
+## Bổ sung Issue #12 / PR #22 — Unicode và thời gian xử lý
+
+Notebook đã được khôi phục tiếng Việt đúng Unicode, lưu UTF-8 và giữ nguyên
+16 cell/8 code cell, không có ký tự `?` thay dấu hoặc ký tự replacement U+FFFD.
+Cả Markdown, chú thích và thông báo lỗi/print đều được khôi phục; notebook không
+lưu output dài. Phương sai, split và thuật toán không thay đổi.
+
+### Phương pháp đo timing
+
+Dùng `time.perf_counter()` ngay trước/sau ba lời gọi độc lập:
+
+- `fit_seconds`: thời gian `reducer.fit(train_values)`.
+- `transform_train_seconds`: thời gian `reducer.transform(train_values)`.
+- `transform_validation_seconds`: thời gian `reducer.transform(valid_values)`.
+- `reduction_total_seconds`: tổng ba khoảng trên, không phải wall time toàn chương trình.
+
+Đơn vị là giây. `timing_clock=perf_counter`, `timing_repeats=1`: mỗi cấu hình được
+đo một lượt trong một lần `run_experiments()`. Không dùng số giả định hoặc số từ
+mock tests cho báo cáo. CLI và Run All đều chạy dữ liệu thật; CSV cuối cùng là
+kết quả lượt Run All. Phần minh họa PCA 80/20 trong notebook không cộng vào bảng.
+
+Không tính đọc CSV, kiểm tra checksum/đầu vào, preprocessing, chuyển DataFrame,
+kiểm tra phương sai, vẽ hình hoặc ghi file. Fit của sklearn có thể tự thực hiện
+phép chiếu nội bộ; chi phí đó vẫn thuộc lời gọi fit, không cố tách khỏi thuật toán.
+Không thay đổi cấu hình solver hoặc kiểm soát lại số luồng BLAS.
+
+Tuple API vẫn có bốn phần tử. Timing được gắn ở `reducer.reduction_timing_`,
+không thêm cột vào bảng variance hay thay đổi ma trận reduced. `run_experiments()`
+chỉ thêm bốn cột thời gian và hai cột mô tả phép đo vào summary.
+
+Timing phụ thuộc tải máy, cache, lập lịch hệ điều hành và thư viện tính toán.
+Đây không phải benchmark nhiều lượt có warm-up; không dùng một lượt để kết luận
+PCA/SVD luôn nhanh hơn. Lần chạy lại sẽ thay số timing, còn seed và phương sai
+vẫn được kiểm chứng như trước.
+
+Hai tests mới kiểm tra số đo thực hữu hạn/không âm và ba khoảng đo bằng đồng hồ
+giả có kiểm soát. Test tích hợp kiểm tra đủ sáu cặp split/phương pháp, đúng schema
+summary và các cột timing xuất CSV; đồng hồ giả chỉ dùng trong unit test.
+
+### Số đo thực tế của lượt Run All bàn giao
+
+| Split | Phương pháp | Fit (s) | Transform train (s) | Transform validation (s) | Tổng (s) |
+|---|---|---:|---:|---:|---:|
+| 80/20 | PCA | 0,021256200 | 0,007540500 | 0,001268800 | 0,030065500 |
+| 80/20 | TruncatedSVD | 0,064285700 | 0,001183800 | 0,000616400 | 0,066085900 |
+| 70/30 | PCA | 0,022899400 | 0,002452400 | 0,001721100 | 0,027072900 |
+| 70/30 | TruncatedSVD | 0,077646300 | 0,001574700 | 0,001039900 | 0,080260900 |
+| 60/40 | PCA | 0,015187100 | 0,001326200 | 0,000945900 | 0,017459200 |
+| 60/40 | TruncatedSVD | 0,037279500 | 0,001084900 | 0,001264300 | 0,039628700 |
+
+Trong lượt này tổng thời gian nằm trong khoảng 0,0174592–0,0802609 giây;
+PCA 60/40 thấp nhất và SVD 70/30 cao nhất. Đây chỉ là quan sát một lượt đo,
+không phải bằng chứng ưu thế tốc độ trên mọi môi trường hoặc kích thước dữ liệu.
+Các cấu hình vẫn giảm 30 xuống 10 chiều; PCA giữ khoảng 91,82% phương sai train,
+SVD khoảng 90,32–90,34%, không có thay đổi kết luận về phương sai.
+
+Run All: PASS cho 8 code cell, đủ 10 hình và timing cả sáu cấu hình; kiểm tra
+thiếu CSV cũng PASS. Tệp notebook lưu không output lớn, không còn dấu hỏi hỏng
+tiếng Việt; các kiểm tra checksum và phạm vi file nằm trong báo cáo bàn giao.
