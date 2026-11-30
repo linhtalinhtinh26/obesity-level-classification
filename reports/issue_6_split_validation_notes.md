@@ -14,7 +14,7 @@ commit, push, chuyển nhánh hay thao tác PR.
 ## File và luồng xử lý
 
 - `src/split_validation.py`: hàm kiểm tra tái sử dụng, xuất bảng và CLI.
-- `tests/test_split_validation.py`: 12 unit tests bằng fixture nhỏ, độc lập Kaggle.
+- `tests/test_split_validation.py`: 20 unit tests bằng fixture nhỏ, độc lập Kaggle.
 - `outputs/tables/issue_6_*.csv`: 4 bảng tổng hợp và 3 bảng vị trí chia.
 - Tài liệu này: kết quả, cách đọc, cách chạy lại, giới hạn và giải thích học tập.
 
@@ -173,8 +173,9 @@ git -c safe.directory=C:/Workspace/ML/ML_Prj/Obesity-level-classification status
 
 Tham số safe.directory chỉ phục vụ lệnh Git đọc trong sandbox Windows, không
 được ghi vào cấu hình Git. Còn chạy kiểm tra SHA-256, kiểm tra bảng CSV và đoạn
-Python đọc lại chỉ số cho cả ba split. Lần chạy tests cuối: **32 PASS, 0 FAIL,
-0 ERROR**, gồm 20 tests cũ và 12 tests mới; không còn cảnh báo phát sinh từ mã mới.
+Python đọc lại chỉ số cho cả ba split. Lượt kiểm chứng trước khi tích hợp với `main` mới, tại HEAD `512784b` (được Phương xác nhận khi re-review ngày 30/11/2026): **40 PASS, 0 FAIL,
+0 ERROR**, gồm 20 tests cũ và 20 tests Issue #6; không còn cảnh báo phát sinh từ mã mới.
+Đây là kết quả trước tích hợp, không phải số tests của bản tích hợp với `main` mới.
 CLI dữ liệu thực trả exit code 0, **69/69 kiểm tra PASS**.
 
 ## Giới hạn và việc cần review
